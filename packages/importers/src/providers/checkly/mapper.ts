@@ -2,6 +2,7 @@ import type {
   ChecklyCheck,
   ChecklyIncident,
   ChecklyMaintenanceWindow,
+  ChecklyRequest,
   ChecklyService,
   ChecklyStatusPage,
 } from "./api-types";
@@ -104,12 +105,43 @@ export function mapMethod(method: string): string {
   return ALLOWED_METHODS.has(upper) ? upper : "GET";
 }
 
+function mapUrl(req: ChecklyRequest): string {
+  const hashAt = req.url.indexOf("#");
+  const base = hashAt === -1 ? req.url : req.url.slice(0, hashAt);
+  const queryAt = base.indexOf("?");
+  const existing = new URLSearchParams(
+    queryAt === -1 ? "" : base.slice(queryAt + 1),
+  );
+  const added = (req.queryParameters ?? [])
+    .filter((p) => p.key && !existing.getAll(p.key).includes(p.value))
+    .map((p) => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`);
+  if (!base || added.length === 0) return req.url;
+
+  const separator = queryAt === -1 ? "?" : /[?&]$/.test(base) ? "" : "&";
+  const fragment = hashAt === -1 ? "" : req.url.slice(hashAt);
+  return `${base}${separator}${added.join("&")}${fragment}`;
+}
+
+/** Basic auth becomes an `Authorization` header, unless one is already set. */
+function mapHeaders(req: ChecklyRequest): string {
+  const headers = req.headers.map((h) => ({ key: h.key, value: h.value }));
+  const username = req.basicAuth?.username ?? "";
+  const password = req.basicAuth?.password ?? "";
+  const hasAuthorization = headers.some(
+    (h) => h.key.toLowerCase() === "authorization",
+  );
+  if ((username || password) && !hasAuthorization) {
+    const bytes = new TextEncoder().encode(`${username}:${password}`);
+    headers.push({
+      key: "Authorization",
+      value: `Basic ${btoa(String.fromCharCode(...bytes))}`,
+    });
+  }
+  return headers.length > 0 ? JSON.stringify(headers) : "";
+}
+
 export function mapCheck(check: ChecklyCheck, workspaceId: number) {
   const req = check.request;
-  const headers =
-    req && req.headers.length > 0
-      ? JSON.stringify(req.headers.map((h) => ({ key: h.key, value: h.value })))
-      : "";
   const { assertions } = mapAssertions(check);
 
   return {
@@ -121,10 +153,10 @@ export function mapCheck(check: ChecklyCheck, workspaceId: number) {
     // must not disable the monitor; only `activated` controls whether it runs.
     active: check.activated,
     regions: mapRegions(check.locations),
-    url: req?.url ?? "",
+    url: req ? mapUrl(req) : "",
     name: check.name,
     description: "",
-    headers,
+    headers: req ? mapHeaders(req) : "",
     body: req?.body ?? "",
     method: mapMethod(req?.method ?? "GET"),
     followRedirects: req?.followRedirects ?? true,

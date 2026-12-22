@@ -59,6 +59,14 @@ export const ChecklyRequestSchema = z.object({
     .boolean()
     .nullish()
     .transform((v) => v ?? true),
+  // Checkly keeps both of these apart from `url` and `headers`.
+  queryParameters: z.array(ChecklyRequestHeaderSchema).nullish(),
+  basicAuth: z
+    .object({
+      username: z.string().nullish(),
+      password: z.string().nullish(),
+    })
+    .nullish(),
   assertions: z
     .array(ChecklyAssertionSchema)
     .nullish()

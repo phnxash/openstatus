@@ -1,6 +1,7 @@
 import { regionDict } from "@openstatus/regions";
 import { describe, expect, test } from "vitest";
 
+import { ChecklyCheckSchema } from "./api-types";
 import {
   MOCK_CHECKS,
   MOCK_INCIDENTS,
@@ -106,6 +107,48 @@ describe("mapCheck", () => {
     expect(m.timeout).toBe(20000);
     expect(m.sourceMonitorGroupId).toBe("grp_core");
     expect(JSON.parse(m.headers)).toEqual([{ key: "X-Env", value: "prod" }]);
+  });
+
+  test("keeps the check's query parameters and basic auth", () => {
+    const request = {
+      ...MOCK_CHECKS[0].request,
+      url: "https://api.acmecorp.com/health?v=2",
+      queryParameters: [
+        { key: "v", value: "2" },
+        { key: "q", value: "a b&c" },
+      ],
+      basicAuth: { username: "admin", password: "s3cret" },
+    };
+    const check = ChecklyCheckSchema.parse({ ...MOCK_CHECKS[0], request });
+    const m = mapCheck(check, 1);
+    expect(m.url).toBe("https://api.acmecorp.com/health?v=2&q=a%20b%26c");
+    expect(JSON.parse(m.headers)).toEqual([
+      { key: "X-Env", value: "prod" },
+      { key: "Authorization", value: "Basic YWRtaW46czNjcmV0" },
+    ]);
+  });
+
+  test("leaves empty basic auth and an existing Authorization header", () => {
+    const header = { key: "authorization", value: "Bearer token" };
+    const check = ChecklyCheckSchema.parse({
+      ...MOCK_CHECKS[0],
+      request: {
+        ...MOCK_CHECKS[0].request,
+        headers: [header],
+        basicAuth: { username: "admin", password: "s3cret" },
+      },
+    });
+    expect(JSON.parse(mapCheck(check, 1).headers)).toEqual([header]);
+
+    const empty = ChecklyCheckSchema.parse({
+      ...MOCK_CHECKS[0],
+      request: {
+        ...MOCK_CHECKS[0].request,
+        headers: [],
+        basicAuth: { username: "", password: "" },
+      },
+    });
+    expect(mapCheck(empty, 1).headers).toBe("");
   });
 
   test("a muted + deactivated check maps to active:false", () => {
